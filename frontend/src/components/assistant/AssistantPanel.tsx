@@ -1,0 +1,96 @@
+"use client";
+
+import { FormEvent, useState } from "react";
+import type { FollowUpEntry } from "@/types/session";
+
+interface AssistantPanelProps {
+  followups: FollowUpEntry[];
+  onAsk: (question: string) => Promise<void>;
+}
+
+const SUGGESTED_QUESTIONS = [
+  "Explain the difference between embeddings and vector databases",
+  "Explain this in Tamil with a simple example",
+];
+
+export function AssistantPanel({ followups, onAsk }: AssistantPanelProps) {
+  const [input, setInput] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!input.trim() || submitting) return;
+    setSubmitting(true);
+    try {
+      await onAsk(input);
+      setInput("");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <section className="flex h-full flex-col bg-[var(--bg-primary)]">
+      <div className="border-b border-[var(--border-hairline)] px-5 py-3.5">
+        <h2 className="text-xs font-semibold tracking-wider uppercase text-[var(--ink-primary)]">
+          Follow-up Assistant
+        </h2>
+        <p className="text-xs text-[var(--ink-muted)]">
+          Ask about the lecture without interrupting it
+        </p>
+      </div>
+
+      <div className="flex-1 space-y-3 overflow-y-auto p-5">
+        {followups.length === 0 && (
+          <div className="space-y-2">
+            <p className="text-xs text-[var(--ink-muted)]">Try a contextual question:</p>
+            {SUGGESTED_QUESTIONS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => onAsk(q)}
+                className="block w-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 text-left text-xs text-[var(--ink-primary)] transition hover:border-[var(--border-active)]"
+              >
+                &ldquo;{q}&rdquo;
+              </button>
+            ))}
+          </div>
+        )}
+
+        {followups.map((item, idx) => (
+          <div key={idx} className="space-y-2 border-b border-[var(--border-hairline)] pb-3">
+            <div className="text-xs font-semibold text-[var(--ink-primary)]">
+              Q: {item.question}
+            </div>
+            <div className="bg-[var(--bg-surface)] p-3 text-xs leading-relaxed text-[var(--ink-secondary)]">
+              {item.answer}
+              <span className="mt-2 block text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                Evidence: {item.evidence_status}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <form
+        onSubmit={handleSubmit}
+        className="flex gap-2 border-t border-[var(--border-hairline)] p-4"
+      >
+        <input
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="Ask a follow-up question..."
+          className="flex-1 border border-[var(--border-hairline)] bg-[var(--bg-primary)] px-3 py-2 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--border-active)] focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={submitting || !input.trim()}
+          className="bg-[var(--ink-primary)] px-4 py-2 text-xs font-medium text-white transition hover:opacity-85 disabled:opacity-40"
+        >
+          Ask
+        </button>
+      </form>
+    </section>
+  );
+}

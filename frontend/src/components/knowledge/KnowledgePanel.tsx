@@ -10,23 +10,23 @@ interface KnowledgePanelProps {
 export function KnowledgePanel({ cards, researchingTopics }: KnowledgePanelProps) {
   return (
     <section className="flex h-full flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-primary)] px-5 py-3.5">
+      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-primary)] px-6 py-3.5">
         <div>
           <h2 className="text-xs font-semibold tracking-wider uppercase text-[var(--ink-primary)]">
-            Knowledge Cards
+            Intelligence Feed
           </h2>
           <p className="text-xs text-[var(--ink-muted)]">
-            {cards.length} {cards.length === 1 ? "concept" : "concepts"} detected
+            Automatic concept detection &amp; sourced explanations ({cards.length})
           </p>
         </div>
         {researchingTopics.length > 0 && (
-          <span className="border border-[var(--border-active)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-primary)]">
+          <span className="border border-[var(--border-active)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-primary)]">
             Researching...
           </span>
         )}
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-5">
+      <div className="flex-1 space-y-4 overflow-y-auto p-6">
         {researchingTopics.map((topic) => (
           <div
             key={topic}
@@ -37,9 +37,9 @@ export function KnowledgePanel({ cards, researchingTopics }: KnowledgePanelProps
         ))}
 
         {cards.length === 0 && researchingTopics.length === 0 && (
-          <div className="border border-dashed border-[var(--border-hairline)] bg-[var(--bg-primary)] p-4 text-xs leading-relaxed text-[var(--ink-secondary)]">
-            Unfamiliar technical concepts detected in the lecture will appear here with
-            simple explanations, examples, and source labels.
+          <div className="border border-dashed border-[var(--border-hairline)] bg-[var(--bg-primary)] p-6 text-xs leading-relaxed text-[var(--ink-secondary)]">
+            As the lecture progresses, Regent automatically identifies technical concepts,
+            researches supporting educational sources, and displays structured knowledge cards here.
           </div>
         )}
 
@@ -65,7 +65,7 @@ export function KnowledgePanel({ cards, researchingTopics }: KnowledgePanelProps
             {card.examples.length > 0 && (
               <div className="mb-3 border-l-2 border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 text-xs leading-relaxed text-[var(--ink-secondary)]">
                 <span className="mb-1 block font-semibold uppercase tracking-wide text-[var(--ink-primary)]">
-                  Simple Example
+                  Real-World Example
                 </span>
                 {card.examples[0]}
               </div>
@@ -79,6 +79,25 @@ export function KnowledgePanel({ cards, researchingTopics }: KnowledgePanelProps
               </ul>
             )}
 
+            {card.technical_details && (
+              <p className="mb-3 text-xs text-[var(--ink-muted)]">
+                <strong>Technical detail:</strong> {card.technical_details}
+              </p>
+            )}
+
+            {card.related_concepts && card.related_concepts.length > 0 && (
+              <div className="mb-3 flex flex-wrap gap-1.5">
+                {card.related_concepts.map((rel) => (
+                  <span
+                    key={rel}
+                    className="border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)]"
+                  >
+                    {rel}
+                  </span>
+                ))}
+              </div>
+            )}
+
             {card.sources.length > 0 && (
               <div className="border-t border-[var(--border-hairline)] pt-2.5 text-xs">
                 <span className="font-medium text-[var(--ink-muted)]">Sources: </span>
@@ -87,8 +106,8 @@ export function KnowledgePanel({ cards, researchingTopics }: KnowledgePanelProps
                     key={idx}
                     href={src.url}
                     target="_blank"
-                    rel="noreferrer"
-                    className="underline decoration-[var(--border-hairline)] underline-offset-2 hover:text-[var(--ink-primary)]"
+                    rel="noopener noreferrer"
+                    className="mr-3 underline decoration-[var(--border-hairline)] underline-offset-2 hover:text-[var(--ink-primary)]"
                   >
                     {src.title}
                   </a>

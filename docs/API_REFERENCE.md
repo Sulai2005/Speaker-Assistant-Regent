@@ -22,13 +22,16 @@
 - `transcript.partial`: `{ event, session_id, segment_id, text, timestamp }`
 - `transcript.final`: `{ event, session_id, segment_id, text, timestamp }`
 - `concept.detected`: `{ event, session_id, concept_id, topic, trigger, timestamp }`
+- `topic.updated`: `{ event, session_id, topic, timestamp }`
 - `research.started`: `{ event, session_id, concept_id, request_id, timestamp }`
 - `research.completed`: `{ event, session_id, concept_id, request_id, source_count, timestamp }`
 - `research.failed`: `{ event, session_id, concept_id, request_id, error, timestamp }`
-- `knowledge_card.updated`: `{ event, session_id, card: { concept_id, topic, trigger, explanation, examples, sources, evidence_status, status } }`
-- `followup.received`: `{ event, session_id, question, timestamp }`
+- `knowledge_card.created`: `{ event, session_id, card: { concept_id, topic, trigger, explanation, examples, why_it_matters, technical_details, related_concepts, sources, evidence_status, status } }`
+- `knowledge_card.updated`: `{ event, session_id, card: { ... } }`
+- `followup.requested`: `{ event, session_id, question, timestamp }`
 - `followup.answered`: `{ event, session_id, question, answer, evidence_status, timestamp }`
-- `session.ended`: `{ event, session_id, summary: { total_segments, total_cards, concepts }, timestamp }`
+- `provider.error`: `{ event, session_id, provider, message, timestamp }`
+- `session.ended`: `{ event, session_id, summary: { title, duration_seconds, total_segments, total_cards, concepts }, timestamp }`
 
 ### Client → Server Events
 

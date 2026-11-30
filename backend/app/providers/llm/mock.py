@@ -19,6 +19,8 @@ _DEMO_CONCEPTS: dict[str, dict] = {
             "Powers semantic search beyond exact keyword matching",
             "Core building block for Retrieval-Augmented Generation (RAG)",
         ],
+        "technical_details": "Typically 384 to 1536 floating-point dimensions compared via cosine similarity or dot product.",
+        "related_concepts": ["Semantic Search", "Vector Databases", "Retrieval-Augmented Generation"],
     },
     "vector-databases": {
         "keywords": ("vector database", "vector databases", "similarity search"),
@@ -36,6 +38,8 @@ _DEMO_CONCEPTS: dict[str, dict] = {
             "Enables fast nearest-neighbor retrieval across millions of documents",
             "Grounds LLM responses in verified course material",
         ],
+        "technical_details": "Uses Approximate Nearest Neighbor (ANN) indexes like HNSW or IVF instead of linear scans.",
+        "related_concepts": ["Vector Embeddings", "HNSW Indexing", "Semantic Search"],
     },
     "http-502": {
         "keywords": ("502", "bad gateway", "http 502"),
@@ -52,6 +56,8 @@ _DEMO_CONCEPTS: dict[str, dict] = {
         "why_it_matters": [
             "Common deployment failure when health checks or port bindings mismatch",
         ],
+        "technical_details": "Status 502 originates at the gateway/proxy layer when upstream TCP/HTTP handshakes fail.",
+        "related_concepts": ["Reverse Proxy", "Health Checks", "Container Port Binding"],
     },
 }
 
@@ -87,6 +93,8 @@ class MockLLMProvider(LLMProvider):
                 explanation=spec["explanation"],
                 examples=spec["examples"],
                 why_it_matters=spec["why_it_matters"],
+                technical_details=spec.get("technical_details", ""),
+                related_concepts=spec.get("related_concepts", []),
                 sources=sources,
                 evidence_status="demo",
                 status="ready",

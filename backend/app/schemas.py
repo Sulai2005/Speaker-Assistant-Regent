@@ -7,7 +7,7 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-EvidenceStatus = Literal["demo", "verified", "partial", "unverified"]
+EvidenceStatus = Literal["demo", "source_backed", "partial", "no_sources"]
 CardStatus = Literal["researching", "ready", "error"]
 SessionMode = Literal["demo", "live"]
 
@@ -23,6 +23,7 @@ class SourceReference(BaseModel):
     title: str
     url: str
     snippet: str = ""
+    provider: str = "demo"
 
 
 class KnowledgeCard(BaseModel):
@@ -32,6 +33,8 @@ class KnowledgeCard(BaseModel):
     explanation: str
     examples: list[str] = Field(default_factory=list)
     why_it_matters: list[str] = Field(default_factory=list)
+    technical_details: str = ""
+    related_concepts: list[str] = Field(default_factory=list)
     sources: list[SourceReference] = Field(default_factory=list)
     evidence_status: EvidenceStatus = "demo"
     status: CardStatus = "ready"
@@ -45,8 +48,9 @@ class FollowUpEntry(BaseModel):
 
 
 class CreateSessionRequest(BaseModel):
-    mode: SessionMode = "demo"
+    mode: SessionMode = "live"
     language: str = "en-IN"
+    title: str = "Live Lecture Session"
 
 
 class FollowUpRequest(BaseModel):
@@ -55,6 +59,8 @@ class FollowUpRequest(BaseModel):
 
 class SessionSnapshot(BaseModel):
     session_id: str
+    title: str = "Live Lecture Session"
+    current_topic: str = ""
     mode: SessionMode
     language: str
     active: bool

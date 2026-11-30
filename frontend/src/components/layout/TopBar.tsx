@@ -1,32 +1,44 @@
 "use client";
 
+import type { SessionMode } from "@/types/session";
+
 interface TopBarProps {
+  mode: SessionMode;
   connected: boolean;
   active: boolean;
   language: string;
   onLanguageChange: (lang: string) => void;
+  onOpenSettings: () => void;
+  onOpenWelcome: () => void;
   onEndSession: () => void;
 }
 
 export function TopBar({
+  mode,
   connected,
   active,
   language,
   onLanguageChange,
+  onOpenSettings,
+  onOpenWelcome,
   onEndSession,
 }: TopBarProps) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-hairline)] bg-[var(--bg-primary)] px-6 py-4">
       <div className="flex items-center gap-3">
-        <span className="text-sm font-bold tracking-[0.16em] uppercase text-[var(--ink-primary)]">
+        <button
+          type="button"
+          onClick={onOpenWelcome}
+          className="text-sm font-bold tracking-[0.16em] uppercase text-[var(--ink-primary)] hover:opacity-75"
+        >
           REGENT
-        </span>
+        </button>
         <span className="text-[var(--ink-muted)]">/</span>
         <span className="text-sm font-medium text-[var(--ink-secondary)]">
           Speaker Assistant
         </span>
         <span className="ml-2 border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
-          Demo Mode · Zero Keys
+          {mode === "live" ? "Live Mode" : "Demo Mode · Zero Keys"}
         </span>
       </div>
 
@@ -50,6 +62,14 @@ export function TopBar({
           <option value="hi-IN">Hindi (hi-IN)</option>
           <option value="ta-IN">Tamil (ta-IN)</option>
         </select>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="border border-[var(--border-hairline)] bg-[var(--bg-primary)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--border-active)] hover:text-[var(--ink-primary)]"
+        >
+          Settings
+        </button>
 
         {active && (
           <button

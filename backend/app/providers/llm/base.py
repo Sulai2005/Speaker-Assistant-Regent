@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from app.schemas import KnowledgeCard, SourceReference
 
 
@@ -11,6 +11,12 @@ class DetectedConcept:
     query: str
 
 
+@dataclass
+class LectureAnalysis:
+    current_topic: str = ""
+    concepts: list[DetectedConcept] = field(default_factory=list)
+
+
 class LLMProvider(ABC):
     """Interface for concept detection, card synthesis, and follow-up Q&A."""
 
@@ -19,6 +25,16 @@ class LLMProvider(ABC):
         self, text: str, recent_context: list[str], seen_concept_ids: set[str]
     ) -> DetectedConcept | None:
         ...
+
+    async def analyze_lecture_window(
+        self, text: str, recent_context: list[str], seen_concept_ids: set[str]
+    ) -> LectureAnalysis:
+        """Progressive window analysis returning topic + up to N new concepts."""
+        concept = await self.detect_concept(text, recent_context, seen_concept_ids)
+        return LectureAnalysis(
+            current_topic=concept.topic if concept else "",
+            concepts=[concept] if concept else [],
+        )
 
     @abstractmethod
     async def build_card(

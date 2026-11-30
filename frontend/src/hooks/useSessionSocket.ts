@@ -5,6 +5,7 @@ import type {
   FollowUpEntry,
   KnowledgeCard,
   ProviderStatusMap,
+  SessionMode,
   SessionSummary,
   TranscriptSegment,
 } from "@/types/session";
@@ -14,10 +15,13 @@ const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
 
 export function useSessionSocket() {
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [mode, setMode] = useState<SessionMode>("live");
   const [connected, setConnected] = useState(false);
   const [active, setActive] = useState(false);
   const [demoRunning, setDemoRunning] = useState(false);
   const [language, setLanguage] = useState("en-IN");
+  const [currentTopic, setCurrentTopic] = useState("");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [partialText, setPartialText] = useState("");
   const [transcript, setTranscript] = useState<TranscriptSegment[]>([]);
   const [cards, setCards] = useState<KnowledgeCard[]>([]);
@@ -29,32 +33,56 @@ export function useSessionSocket() {
 
   const wsRef = useRef<WebSocket | null>(null);
 
-  useEffect(() => {
-    fetch(`${API_URL}/api/providers/status`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data) setProviderStatus(data);
-      })
-      .catch(() => {
-        // Backend may still be booting
-      });
+  const refreshProviderStatus = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/providers/status`);
+      if (res.ok) {
+        setProviderStatus(await res.json());
+      }
+    } catch {
+      // Backend may still be booting
+    }
   }, []);
 
+  useEffect(() => {
+    refreshProviderStatus();
+  }, [refreshProviderStatus]);
+
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+
   const connectSession = useCallback(
-    async (selectedLanguage = language): Promise<string | null> => {
+    async (
+      selectedMode: SessionMode = mode,
+      selectedLanguage = language,
+      sessionTitle = "Live Lecture Session"
+    ): Promise<string | null> => {
       setError(null);
       setSummary(null);
       setTranscript([]);
       setCards([]);
       setFollowups([]);
       setPartialText("");
+      setCurrentTopic("");
+      setElapsedSeconds(0);
       setResearchingTopics([]);
+      setMode(selectedMode);
+      setLanguage(selectedLanguage);
 
       try {
         const res = await fetch(`${API_URL}/api/sessions`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: "demo", language: selectedLanguage }),
+          body: JSON.stringify({
+            mode: selectedMode,
+            language: selectedLanguage,
+            title: sessionTitle,
+          }),
         });
         if (!res.ok) throw new Error("Failed to create session");
         const data = await res.json();
@@ -91,6 +119,9 @@ export function useSessionSocket() {
                 },
               ]);
               break;
+            case "topic.updated":
+              setCurrentTopic(msg.topic || "");
+              break;
             case "concept.detected":
               setResearchingTopics((prev) =>
                 prev.includes(msg.topic) ? prev : [...prev, msg.topic]
@@ -99,6 +130,10 @@ export function useSessionSocket() {
             case "research.failed":
               setResearchingTopics([]);
               break;
+            case "provider.error":
+              setError(`Live ${msg.provider} error: ${msg.message}`);
+              break;
+            case "knowledge_card.created":
             case "knowledge_card.updated": {
               const card: KnowledgeCard = msg.card;
               setResearchingTopics((prev) => prev.filter((t) => t !== card.topic));
@@ -109,7 +144,7 @@ export function useSessionSocket() {
                   next[idx] = card;
                   return next;
                 }
-                return [...prev, card];
+                return [card, ...prev];
               });
               break;
             }
@@ -138,19 +173,37 @@ export function useSessionSocket() {
         return null;
       }
     },
-    [language]
+    [language, mode]
   );
 
   const startDemo = useCallback(async () => {
     let id = sessionId;
-    if (!id || !active) {
-      id = await connectSession(language);
+    if (!id || !active || mode !== "demo") {
+      id = await connectSession("demo", language, "Demo Lecture — AI & RAG");
     }
     if (!id) return;
 
     setDemoRunning(true);
     await fetch(`${API_URL}/api/sessions/${id}/demo/start`, { method: "POST" });
-  }, [active, connectSession, language, sessionId]);
+  }, [active, connectSession, language, mode, sessionId]);
+
+  const sendPartialTranscript = useCallback((segmentId: string, text: string) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({ event: "transcript.partial", segment_id: segmentId, text })
+      );
+    } else {
+      setPartialText(text);
+    }
+  }, []);
+
+  const sendFinalTranscript = useCallback((segmentId: string, text: string) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({ event: "transcript.final", segment_id: segmentId, text })
+      );
+    }
+  }, []);
 
   const askFollowUp = useCallback(
     async (question: string) => {
@@ -159,21 +212,24 @@ export function useSessionSocket() {
 
       let id = sessionId;
       if (!id) {
-        id = await connectSession(language);
+        id = await connectSession(mode, language);
       }
       if (!id) return;
 
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ event: "followup.ask", question: trimmed }));
       } else {
-        await fetch(`${API_URL}/api/sessions/${id}/followup`, {
+        const res = await fetch(`${API_URL}/api/sessions/${id}/followup`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ question: trimmed }),
         });
+        if (!res.ok) {
+          setError("Follow-up failed: Live LLM provider unavailable.");
+        }
       }
     },
-    [connectSession, language, sessionId]
+    [connectSession, language, mode, sessionId]
   );
 
   const endSession = useCallback(async () => {
@@ -191,20 +247,28 @@ export function useSessionSocket() {
 
   return {
     sessionId,
+    mode,
+    setMode,
     connected,
     active,
     demoRunning,
     language,
     setLanguage,
+    currentTopic,
+    elapsedSeconds,
     partialText,
     transcript,
     cards,
     researchingTopics,
     followups,
     providerStatus,
+    refreshProviderStatus,
     summary,
     error,
+    connectSession,
     startDemo,
+    sendPartialTranscript,
+    sendFinalTranscript,
     askFollowUp,
     endSession,
   };

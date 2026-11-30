@@ -2,8 +2,11 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
+from app.providers.llm.gemini import GeminiLLMProvider
 from app.providers.llm.mock import MockLLMProvider
 from app.providers.search.mock import MockSearchProvider
+from app.providers.search.tavily import TavilySearchProvider
+from app.providers.search.wikipedia import ChainedSearchProvider, WikipediaSearchProvider
 from app.schemas import CreateSessionRequest, FollowUpRequest
 from app.services.sessions import SessionManager
 
@@ -11,7 +14,7 @@ settings = get_settings()
 
 app = FastAPI(
     title="Speaker Assistant | Regent API",
-    version="0.1.0",
+    version="0.2.0",
     description="Unified Demo & Live event pipeline for Speaker Assistant | Regent.",
 )
 
@@ -23,11 +26,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Milestone 1: Zero-key mock providers wired into the unified SessionManager.
-# Milestone 2 will swap in Gemini/Tavily/Wikipedia when keys & live mode are enabled.
+live_search = ChainedSearchProvider(
+    primary=TavilySearchProvider(settings.tavily_api_key) if settings.tavily_api_key else None,
+    fallback=WikipediaSearchProvider(),
+)
+
 session_manager = SessionManager(
     llm=MockLLMProvider(),
     search=MockSearchProvider(),
+    live_llm=GeminiLLMProvider(
+        api_key=settings.gemini_api_key,
+        model=settings.gemini_model,
+    ),
+    live_search=live_search,
 )
 
 
@@ -36,7 +47,7 @@ async def health() -> dict:
     return {
         "status": "ok",
         "demo_mode": settings.demo_mode,
-        "version": "0.1.0",
+        "version": "0.2.0",
     }
 
 
@@ -50,7 +61,7 @@ async def providers_status() -> dict:
                 "status": "browser-dependent",
             },
             "llm": {
-                "name": "Gemini Flash",
+                "name": f"Gemini ({settings.gemini_model})",
                 "status": "configured" if settings.gemini_api_key else "key not set",
             },
             "search": {
@@ -64,7 +75,9 @@ async def providers_status() -> dict:
 
 @app.post("/api/sessions")
 async def create_session(payload: CreateSessionRequest) -> dict:
-    state = session_manager.create_session(mode=payload.mode, language=payload.language)
+    state = session_manager.create_session(
+        mode=payload.mode, language=payload.language, title=payload.title
+    )
     return state.to_snapshot().model_dump()
 
 
@@ -88,7 +101,10 @@ async def start_demo(session_id: str) -> dict:
 async def ask_followup(session_id: str, payload: FollowUpRequest) -> dict:
     entry = await session_manager.handle_followup(session_id, payload.question)
     if not entry:
-        raise HTTPException(status_code=404, detail="Session not found")
+        raise HTTPException(
+            status_code=503,
+            detail="Follow-up failed (session not found or Live LLM provider unavailable)",
+        )
     return entry.model_dump()
 
 
@@ -109,24 +125,37 @@ async def session_websocket(websocket: WebSocket, session_id: str) -> None:
 
     try:
         while True:
-            data = await websocket.receive_json()
+            try:
+                data = await websocket.receive_json()
+            except ValueError:
+                await websocket.send_json(
+                    {
+                        "event": "provider.error",
+                        "session_id": session_id,
+                        "provider": "websocket",
+                        "message": "Invalid JSON payload",
+                    }
+                )
+                continue
+            if not isinstance(data, dict):
+                continue
             event = data.get("event")
             if event == "transcript.partial":
                 await session_manager.handle_partial_transcript(
                     session_id,
-                    data.get("segment_id", ""),
-                    data.get("text", ""),
+                    str(data.get("segment_id", "")),
+                    str(data.get("text", "")),
                 )
             elif event == "transcript.final":
                 await session_manager.handle_final_transcript(
                     session_id,
-                    data.get("segment_id", ""),
-                    data.get("text", ""),
+                    str(data.get("segment_id", "")),
+                    str(data.get("text", "")),
                 )
             elif event == "followup.ask":
                 await session_manager.handle_followup(
                     session_id,
-                    data.get("question", ""),
+                    str(data.get("question", "")),
                 )
             elif event == "demo.start":
                 await session_manager.start_demo_playback(session_id)

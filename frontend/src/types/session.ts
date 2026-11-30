@@ -1,5 +1,7 @@
-export type EvidenceStatus = "demo" | "verified" | "partial" | "unverified";
+export type EvidenceStatus = "demo" | "source_backed" | "partial" | "no_sources";
 export type CardStatus = "researching" | "ready" | "error";
+export type SessionMode = "demo" | "live";
+export type ScreenName = "welcome" | "setup" | "live" | "summary" | "settings";
 
 export interface TranscriptSegment {
   segment_id: string;
@@ -12,6 +14,7 @@ export interface SourceReference {
   title: string;
   url: string;
   snippet: string;
+  provider?: string;
 }
 
 export interface KnowledgeCard {
@@ -21,6 +24,8 @@ export interface KnowledgeCard {
   explanation: string;
   examples: string[];
   why_it_matters: string[];
+  technical_details?: string;
+  related_concepts?: string[];
   sources: SourceReference[];
   evidence_status: EvidenceStatus;
   status: CardStatus;
@@ -43,7 +48,14 @@ export interface ProviderStatusMap {
 }
 
 export interface SessionSummary {
+  title?: string;
+  topic?: string;
+  duration_seconds?: number;
   total_segments: number;
   total_cards: number;
   concepts: string[];
+  relationships?: string[];
+  key_examples?: string[];
+  questions_asked?: string[];
+  further_learning?: string[];
 }

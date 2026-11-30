@@ -1,11 +1,15 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import type { MicTarget } from "@/hooks/useSpeechRecognition";
 import type { FollowUpEntry } from "@/types/session";
 
 interface AssistantPanelProps {
   followups: FollowUpEntry[];
+  micTarget: MicTarget;
+  speechSupported: boolean;
   onAsk: (question: string) => Promise<void>;
+  onStartVoiceFollowUp: () => void;
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -13,7 +17,13 @@ const SUGGESTED_QUESTIONS = [
   "Explain this in Tamil with a simple example",
 ];
 
-export function AssistantPanel({ followups, onAsk }: AssistantPanelProps) {
+export function AssistantPanel({
+  followups,
+  micTarget,
+  speechSupported,
+  onAsk,
+  onStartVoiceFollowUp,
+}: AssistantPanelProps) {
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -31,13 +41,24 @@ export function AssistantPanel({ followups, onAsk }: AssistantPanelProps) {
 
   return (
     <section className="flex h-full flex-col bg-[var(--bg-primary)]">
-      <div className="border-b border-[var(--border-hairline)] px-5 py-3.5">
-        <h2 className="text-xs font-semibold tracking-wider uppercase text-[var(--ink-primary)]">
-          Follow-up Assistant
-        </h2>
-        <p className="text-xs text-[var(--ink-muted)]">
-          Ask about the lecture without interrupting it
-        </p>
+      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
+        <div>
+          <h2 className="text-xs font-semibold tracking-wider uppercase text-[var(--ink-primary)]">
+            Follow-up Assistant
+          </h2>
+          <p className="text-xs text-[var(--ink-muted)]">
+            Ask by text or voice without interrupting
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={!speechSupported || micTarget === "followup"}
+          onClick={onStartVoiceFollowUp}
+          className="border border-[var(--border-active)] bg-[var(--bg-primary)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-subtle)] disabled:opacity-40"
+        >
+          {micTarget === "followup" ? "Listening..." : "Ask by Voice"}
+        </button>
       </div>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-5">
@@ -70,6 +91,11 @@ export function AssistantPanel({ followups, onAsk }: AssistantPanelProps) {
             </div>
           </div>
         ))}
+        {submitting && (
+          <div className="border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 text-xs text-[var(--ink-secondary)]">
+            Generating contextual answer...
+          </div>
+        )}
       </div>
 
       <form
@@ -88,7 +114,7 @@ export function AssistantPanel({ followups, onAsk }: AssistantPanelProps) {
           disabled={submitting || !input.trim()}
           className="bg-[var(--ink-primary)] px-4 py-2 text-xs font-medium text-white transition hover:opacity-85 disabled:opacity-40"
         >
-          Ask
+          {submitting ? "..." : "Ask"}
         </button>
       </form>
     </section>

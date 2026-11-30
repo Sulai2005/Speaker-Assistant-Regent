@@ -1,4 +1,5 @@
 import asyncio
+import time
 import uuid
 from dataclasses import dataclass, field
 from fastapi import WebSocket
@@ -11,6 +12,7 @@ from app.schemas import (
     KnowledgeCard,
     SessionMode,
     SessionSnapshot,
+    SourceReference,
     TranscriptSegment,
     utc_now_iso,
 )
@@ -21,20 +23,27 @@ class SessionState:
     session_id: str
     mode: SessionMode
     language: str
+    title: str = "Live Lecture Session"
+    current_topic: str = ""
     active: bool = True
     created_at: str = field(default_factory=utc_now_iso)
+    started_monotonic: float = field(default_factory=time.monotonic)
     transcript: list[TranscriptSegment] = field(default_factory=list)
     seen_segment_ids: set[str] = field(default_factory=set)
     seen_concept_ids: set[str] = field(default_factory=set)
     cards: dict[str, KnowledgeCard] = field(default_factory=dict)
+    research_cache: dict[str, list[SourceReference]] = field(default_factory=dict)
     followups: list[FollowUpEntry] = field(default_factory=list)
     connections: list[WebSocket] = field(default_factory=list)
     background_tasks: set[asyncio.Task] = field(default_factory=set)
+    active_research_requests: dict[str, str] = field(default_factory=dict)
     demo_task: asyncio.Task | None = None
 
     def to_snapshot(self) -> SessionSnapshot:
         return SessionSnapshot(
             session_id=self.session_id,
+            title=self.title,
+            current_topic=self.current_topic,
             mode=self.mode,
             language=self.language,
             active=self.active,
@@ -48,14 +57,38 @@ class SessionState:
 class SessionManager:
     """In-memory session orchestrator shared by Demo Mode and Live Mode."""
 
-    def __init__(self, llm: LLMProvider, search: SearchProvider) -> None:
-        self._llm = llm
-        self._search = search
+    def __init__(
+        self,
+        llm: LLMProvider,
+        search: SearchProvider,
+        live_llm: LLMProvider | None = None,
+        live_search: SearchProvider | None = None,
+    ) -> None:
+        self._demo_llm = llm
+        self._demo_search = search
+        self._live_llm = live_llm or llm
+        self._live_search = live_search or search
         self._sessions: dict[str, SessionState] = {}
 
-    def create_session(self, mode: SessionMode = "demo", language: str = "en-IN") -> SessionState:
+    def _providers_for(self, mode: SessionMode) -> tuple[LLMProvider, SearchProvider]:
+        if mode == "live":
+            return self._live_llm, self._live_search
+        return self._demo_llm, self._demo_search
+
+    def create_session(
+        self,
+        mode: SessionMode = "live",
+        language: str = "en-IN",
+        title: str = "Live Lecture Session",
+    ) -> SessionState:
         session_id = f"{mode}-{uuid.uuid4().hex[:8]}"
-        state = SessionState(session_id=session_id, mode=mode, language=language)
+        state = SessionState(
+            session_id=session_id,
+            mode=mode,
+            language=language,
+            title=title.strip() or "Live Lecture Session",
+            started_monotonic=time.monotonic(),
+        )
         self._sessions[session_id] = state
         return state
 
@@ -74,6 +107,7 @@ class SessionManager:
                 "session_id": state.session_id,
                 "mode": state.mode,
                 "language": state.language,
+                "title": state.title,
                 "timestamp": utc_now_iso(),
             }
         )
@@ -139,36 +173,70 @@ class SessionManager:
             },
         )
 
-        recent_context = [seg.text for seg in state.transcript[-5:]]
-        concept = await self._llm.detect_concept(
-            cleaned, recent_context, state.seen_concept_ids
-        )
-        if concept is None:
+        llm, _ = self._providers_for(state.mode)
+        recent_context = [seg.text for seg in state.transcript[-6:]]
+        try:
+            analysis = await llm.analyze_lecture_window(
+                cleaned, recent_context, state.seen_concept_ids
+            )
+        except Exception as exc:
+            await self.broadcast(
+                state,
+                {
+                    "event": "provider.error",
+                    "session_id": state.session_id,
+                    "provider": "llm",
+                    "message": str(exc),
+                    "timestamp": utc_now_iso(),
+                },
+            )
             return None
 
-        state.seen_concept_ids.add(concept.concept_id)
-        await self.broadcast(
-            state,
-            {
-                "event": "concept.detected",
-                "session_id": state.session_id,
-                "concept_id": concept.concept_id,
-                "topic": concept.topic,
-                "trigger": concept.trigger,
-                "timestamp": utc_now_iso(),
-            },
-        )
+        if analysis.current_topic and analysis.current_topic != state.current_topic:
+            state.current_topic = analysis.current_topic
+            await self.broadcast(
+                state,
+                {
+                    "event": "topic.updated",
+                    "session_id": state.session_id,
+                    "topic": state.current_topic,
+                    "timestamp": utc_now_iso(),
+                },
+            )
 
-        # Spawn non-blocking background research so transcript delivery never stalls
-        task = asyncio.create_task(self._run_research_and_card(state, concept))
-        state.background_tasks.add(task)
-        task.add_done_callback(state.background_tasks.discard)
-        return concept
+        first_detected: DetectedConcept | None = None
+        for concept in analysis.concepts:
+            if concept.concept_id in state.seen_concept_ids:
+                continue
+            state.seen_concept_ids.add(concept.concept_id)
+            if first_detected is None:
+                first_detected = concept
+
+            await self.broadcast(
+                state,
+                {
+                    "event": "concept.detected",
+                    "session_id": state.session_id,
+                    "concept_id": concept.concept_id,
+                    "topic": concept.topic,
+                    "trigger": concept.trigger,
+                    "timestamp": utc_now_iso(),
+                },
+            )
+
+            task = asyncio.create_task(self._run_research_and_card(state, concept))
+            state.background_tasks.add(task)
+            task.add_done_callback(state.background_tasks.discard)
+
+        return first_detected
 
     async def _run_research_and_card(
         self, state: SessionState, concept: DetectedConcept
     ) -> None:
+        llm, search = self._providers_for(state.mode)
         request_id = f"req-{uuid.uuid4().hex[:8]}"
+        state.active_research_requests[concept.concept_id] = request_id
+
         await self.broadcast(
             state,
             {
@@ -180,8 +248,9 @@ class SessionManager:
             },
         )
 
-        try:
-            sources = await self._search.search(concept.query)
+        cache_key = concept.query.strip().lower()
+        if cache_key in state.research_cache:
+            sources = state.research_cache[cache_key]
             await self.broadcast(
                 state,
                 {
@@ -190,30 +259,68 @@ class SessionManager:
                     "concept_id": concept.concept_id,
                     "request_id": request_id,
                     "source_count": len(sources),
+                    "cached": True,
                     "timestamp": utc_now_iso(),
                 },
             )
+        else:
+            try:
+                sources = await search.search(concept.query)
+                if sources:
+                    state.research_cache[cache_key] = sources
+                await self.broadcast(
+                    state,
+                    {
+                        "event": "research.completed",
+                        "session_id": state.session_id,
+                        "concept_id": concept.concept_id,
+                        "request_id": request_id,
+                        "source_count": len(sources),
+                        "timestamp": utc_now_iso(),
+                    },
+                )
+            except Exception as exc:
+                sources = []
+                await self.broadcast(
+                    state,
+                    {
+                        "event": "research.failed",
+                        "session_id": state.session_id,
+                        "concept_id": concept.concept_id,
+                        "request_id": request_id,
+                        "error": str(exc),
+                        "timestamp": utc_now_iso(),
+                    },
+                )
+
+        if not state.active or state.active_research_requests.get(concept.concept_id) != request_id:
+            return
+
+        try:
+            card = await llm.build_card(concept, sources)
         except Exception as exc:
-            sources = []
             await self.broadcast(
                 state,
                 {
-                    "event": "research.failed",
+                    "event": "provider.error",
                     "session_id": state.session_id,
-                    "concept_id": concept.concept_id,
-                    "request_id": request_id,
-                    "error": str(exc),
+                    "provider": "llm",
+                    "message": str(exc),
                     "timestamp": utc_now_iso(),
                 },
             )
+            return
 
-        card = await self._llm.build_card(concept, sources)
+        if not state.active:
+            return
+
+        is_new = card.concept_id not in state.cards
         state.cards[card.concept_id] = card
-
+        event_name = "knowledge_card.created" if is_new else "knowledge_card.updated"
         await self.broadcast(
             state,
             {
-                "event": "knowledge_card.updated",
+                "event": event_name,
                 "session_id": state.session_id,
                 "card": card.model_dump(),
                 "timestamp": utc_now_iso(),
@@ -226,21 +333,39 @@ class SessionManager:
             return None
 
         cleaned_q = question.strip()
+        if not cleaned_q:
+            return None
         await self.broadcast(
             state,
             {
-                "event": "followup.received",
+                "event": "followup.requested",
                 "session_id": state.session_id,
                 "question": cleaned_q,
                 "timestamp": utc_now_iso(),
             },
         )
 
+        llm, _ = self._providers_for(state.mode)
         transcript_texts = [seg.text for seg in state.transcript]
         cards = list(state.cards.values())
-        answer, evidence_status = await self._llm.answer_followup(
-            cleaned_q, transcript_texts, cards
-        )
+
+        try:
+            answer, evidence_status = await llm.answer_followup(
+                cleaned_q, transcript_texts, cards
+            )
+        except Exception as exc:
+            await self.broadcast(
+                state,
+                {
+                    "event": "provider.error",
+                    "session_id": state.session_id,
+                    "provider": "llm",
+                    "message": str(exc),
+                    "timestamp": utc_now_iso(),
+                },
+            )
+            return None
+
         entry = FollowUpEntry(
             question=cleaned_q,
             answer=answer,
@@ -300,10 +425,31 @@ class SessionManager:
                 task.cancel()
         state.background_tasks.clear()
 
+        duration_seconds = (
+            max(0, int(time.monotonic() - state.started_monotonic))
+            if state.started_monotonic
+            else 0
+        )
+        cards = list(state.cards.values())
+        relationships = sorted(
+            {rel for c in cards for rel in c.related_concepts if rel}
+        )
+        key_examples = [c.examples[0] for c in cards if c.examples]
+        further_learning = [
+            c.topic for c in cards if c.evidence_status == "no_sources"
+        ]
+
         summary = {
+            "title": state.title,
+            "topic": state.current_topic or state.title,
+            "duration_seconds": duration_seconds,
             "total_segments": len(state.transcript),
-            "total_cards": len(state.cards),
-            "concepts": [c.topic for c in state.cards.values()],
+            "total_cards": len(cards),
+            "concepts": [c.topic for c in cards],
+            "relationships": relationships,
+            "key_examples": key_examples,
+            "questions_asked": [f.question for f in state.followups],
+            "further_learning": further_learning,
         }
         await self.broadcast(
             state,

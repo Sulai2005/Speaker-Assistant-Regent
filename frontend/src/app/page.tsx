@@ -34,6 +34,7 @@ export default function HomePage() {
     followups,
     providerStatus,
     refreshProviderStatus,
+    updateProviderSelection,
     summary,
     error,
     connectSession,
@@ -178,6 +179,7 @@ export default function HomePage() {
           onLanguageChange={setLanguage}
           providerStatus={providerStatus}
           onRefreshStatus={refreshProviderStatus}
+          onUpdateProvider={updateProviderSelection}
           onBack={() => setScreen(active ? "live" : "welcome")}
         />
       )}

@@ -42,7 +42,7 @@ interface UseSpeechRecognitionOptions {
   onFollowUpFinal: (text: string) => void;
 }
 
-const MAX_RETRIES = 3;
+const MAX_RETRIES = 25;
 
 export function useSpeechRecognition({
   language,
@@ -61,6 +61,8 @@ export function useSpeechRecognition({
   const resumeLectureAfterFollowUpRef = useRef(false);
   const retriesRef = useRef(0);
   const segCounterRef = useRef(0);
+  const lastFlushedWordsRef = useRef(0);
+  const lastFlushTimeRef = useRef(0);
 
   useEffect(() => {
     const win = window as unknown as {
@@ -137,9 +139,15 @@ export function useSpeechRecognition({
                 // Ignore
               }
             } else {
-              segCounterRef.current += 1;
-              const segId = `live-${Date.now()}-${segCounterRef.current}`;
-              onLectureFinal(segId, text);
+              const words = text.split(/\s+/).filter(Boolean);
+              const remaining = words.slice(lastFlushedWordsRef.current).join(" ").trim();
+              lastFlushedWordsRef.current = 0;
+              lastFlushTimeRef.current = Date.now();
+              if (remaining) {
+                segCounterRef.current += 1;
+                const segId = `live-${Date.now()}-${segCounterRef.current}`;
+                onLectureFinal(segId, remaining);
+              }
             }
           } else {
             interim += (interim ? " " : "") + text;
@@ -148,6 +156,22 @@ export function useSpeechRecognition({
 
         if (interim && targetRef.current === "lecture") {
           onLecturePartial(`partial-${segCounterRef.current + 1}`, interim);
+
+          const now = Date.now();
+          const words = interim.split(/\s+/).filter(Boolean);
+          const newWordCount = words.length - lastFlushedWordsRef.current;
+
+          // Promote only unseen tail words every >=8s when >=10 new words are spoken
+          if (newWordCount >= 10 && now - lastFlushTimeRef.current >= 8000) {
+            const unseenTail = words.slice(lastFlushedWordsRef.current).join(" ").trim();
+            if (unseenTail) {
+              segCounterRef.current += 1;
+              const segId = `live-chk-${now}-${segCounterRef.current}`;
+              lastFlushedWordsRef.current = words.length;
+              lastFlushTimeRef.current = now;
+              onLectureFinal(segId, unseenTail);
+            }
+          }
         }
       };
 

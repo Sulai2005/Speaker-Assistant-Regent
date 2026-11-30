@@ -146,3 +146,37 @@ async def test_tavily_success_and_all_search_fail(monkeypatch: pytest.MonkeyPatc
     )
     with pytest.raises(RuntimeError, match="Wikipedia down"):
         await chained.search("vector embeddings")
+
+
+@pytest.mark.asyncio
+async def test_openrouter_and_failover_router() -> None:
+    from app.providers.llm.mock import MockLLMProvider
+    from app.providers.llm.openrouter import OpenRouterLLMProvider, OpenRouterProviderError
+    from app.providers.llm.router import FailoverLLMProvider
+
+    or_empty = OpenRouterLLMProvider(api_key="")
+    with pytest.raises(OpenRouterProviderError, match="OPENROUTER_API_KEY is not set"):
+        await or_empty.detect_concept("test", [], set())
+
+    # Failover router should fall back from failing primary to secondary
+    router = FailoverLLMProvider(
+        openrouter=or_empty,
+        gemini=MockLLMProvider(),
+        has_openrouter_key=True,
+        has_gemini_key=True,
+        mode="auto",
+    )
+    c = await router.detect_concept("Today we use vector embeddings.", [], set())
+    assert c is not None
+    assert c.concept_id == "vector-embeddings"
+
+    # Provider selection endpoint
+    sel = client.post(
+        "/api/providers/select",
+        json={"provider": "openrouter", "openrouter_model": "meta-llama/llama-3.3-70b-instruct:free"},
+    )
+    assert sel.status_code == 200
+    assert sel.json()["active_llm_provider"] == "openrouter"
+    assert sel.json()["openrouter_model"] == "meta-llama/llama-3.3-70b-instruct:free"
+    # Restore auto
+    client.post("/api/providers/select", json={"provider": "auto"})

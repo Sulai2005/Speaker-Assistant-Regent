@@ -12,6 +12,8 @@ interface AssistantPanelProps {
   onStartVoiceFollowUp: () => void;
 }
 
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
 const SUGGESTED_QUESTIONS = [
   "Explain the difference between embeddings and vector databases",
   "Explain this in Tamil with a simple example",
@@ -26,6 +28,38 @@ export function AssistantPanel({
 }: AssistantPanelProps) {
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [speakingIdx, setSpeakingIdx] = useState<number | null>(null);
+
+  const handleSpeak = async (text: string, idx: number) => {
+    setSpeakingIdx(idx);
+    try {
+      const res = await fetch(`${API_URL}/api/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          setSpeakingIdx(null);
+        };
+        await audio.play();
+        return;
+      }
+    } catch {
+      // Fallback to browser speechSynthesis
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      const utt = new SpeechSynthesisUtterance(text);
+      utt.onend = () => setSpeakingIdx(null);
+      window.speechSynthesis.speak(utt);
+    } else {
+      setSpeakingIdx(null);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -85,9 +119,18 @@ export function AssistantPanel({
             </div>
             <div className="bg-[var(--bg-surface)] p-3 text-xs leading-relaxed text-[var(--ink-secondary)]">
               {item.answer}
-              <span className="mt-2 block text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
-                Evidence: {item.evidence_status}
-              </span>
+              <div className="mt-2 flex items-center justify-between">
+                <span className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Evidence: {item.evidence_status}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleSpeak(item.answer, idx)}
+                  className="text-[11px] underline text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                >
+                  {speakingIdx === idx ? "Speaking..." : "Listen"}
+                </button>
+              </div>
             </div>
           </div>
         ))}

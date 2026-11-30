@@ -1,9 +1,14 @@
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from pydantic import BaseModel
+import httpx
 
 from app.config import get_settings
 from app.providers.llm.gemini import GeminiLLMProvider
 from app.providers.llm.mock import MockLLMProvider
+from app.providers.llm.openrouter import OpenRouterLLMProvider
+from app.providers.llm.router import FailoverLLMProvider, ProviderChoice
 from app.providers.search.mock import MockSearchProvider
 from app.providers.search.tavily import TavilySearchProvider
 from app.providers.search.wikipedia import ChainedSearchProvider, WikipediaSearchProvider
@@ -31,15 +36,84 @@ live_search = ChainedSearchProvider(
     fallback=WikipediaSearchProvider(),
 )
 
+openrouter_provider = OpenRouterLLMProvider(
+    api_key=settings.openrouter_api_key,
+    model=settings.openrouter_model,
+)
+gemini_provider = GeminiLLMProvider(
+    api_key=settings.gemini_api_key,
+    model=settings.gemini_model,
+)
+initial_choice: ProviderChoice = (
+    settings.llm_provider if settings.llm_provider in ("auto", "openrouter", "gemini") else "auto"  # type: ignore[assignment]
+)
+live_llm_router = FailoverLLMProvider(
+    openrouter=openrouter_provider,
+    gemini=gemini_provider,
+    has_openrouter_key=bool(settings.openrouter_api_key),
+    has_gemini_key=bool(settings.gemini_api_key),
+    mode=initial_choice,
+)
+
 session_manager = SessionManager(
     llm=MockLLMProvider(),
     search=MockSearchProvider(),
-    live_llm=GeminiLLMProvider(
-        api_key=settings.gemini_api_key,
-        model=settings.gemini_model,
-    ),
+    live_llm=live_llm_router,
     live_search=live_search,
 )
+
+
+class ProviderSelectRequest(BaseModel):
+    provider: ProviderChoice
+    openrouter_model: str | None = None
+    gemini_model: str | None = None
+
+
+class TTSRequest(BaseModel):
+    text: str
+
+
+@app.post("/api/tts")
+async def synthesize_tts(payload: TTSRequest) -> Response:
+    """Optional TTS synthesis via OpenRouter HeyGen Voice Turbo (44.1kHz mono PCM -> WAV)."""
+    import io
+    import wave
+
+    text = payload.text.strip()[:4500]
+    if not text:
+        raise HTTPException(status_code=400, detail="Text is required")
+    if not settings.openrouter_api_key:
+        raise HTTPException(status_code=503, detail="OPENROUTER_API_KEY is not set")
+
+    headers = {
+        "Authorization": f"Bearer {settings.openrouter_api_key}",
+        "Content-Type": "application/json",
+    }
+    body = {
+        "model": settings.openrouter_tts_model,
+        "input": text,
+        "voice": "nadine",
+        "response_format": "pcm",
+    }
+    async with httpx.AsyncClient(timeout=25.0) as client:
+        resp = await client.post(
+            "https://openrouter.ai/api/v1/audio/speech",
+            headers=headers,
+            json=body,
+        )
+        if resp.status_code >= 400:
+            raise HTTPException(
+                status_code=502,
+                detail=f"OpenRouter TTS error ({resp.status_code})",
+            )
+
+        wav_buf = io.BytesIO()
+        with wave.open(wav_buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(44100)
+            wf.writeframes(resp.content)
+        return Response(content=wav_buf.getvalue(), media_type="audio/wav")
 
 
 @app.get("/health")
@@ -53,15 +127,27 @@ async def health() -> dict:
 
 @app.get("/api/providers/status")
 async def providers_status() -> dict:
+    any_llm_configured = bool(settings.openrouter_api_key or settings.gemini_api_key)
     return {
         "demo_mode": settings.demo_mode,
+        "active_llm_provider": live_llm_router.mode,
+        "openrouter_model": openrouter_provider.model,
+        "gemini_model": gemini_provider._model,
         "providers": {
             "stt": {
                 "name": "Browser Web Speech API",
                 "status": "browser-dependent",
             },
             "llm": {
-                "name": f"Gemini ({settings.gemini_model})",
+                "name": f"Router ({live_llm_router.mode})",
+                "status": "configured" if any_llm_configured else "key not set",
+            },
+            "openrouter": {
+                "name": f"OpenRouter ({openrouter_provider.model})",
+                "status": "configured" if settings.openrouter_api_key else "key not set",
+            },
+            "gemini": {
+                "name": f"Gemini ({gemini_provider._model})",
                 "status": "configured" if settings.gemini_api_key else "key not set",
             },
             "search": {
@@ -71,6 +157,16 @@ async def providers_status() -> dict:
             },
         },
     }
+
+
+@app.post("/api/providers/select")
+async def select_provider(payload: ProviderSelectRequest) -> dict:
+    live_llm_router.mode = payload.provider
+    if payload.openrouter_model:
+        openrouter_provider.model = payload.openrouter_model
+    if payload.gemini_model:
+        gemini_provider._model = payload.gemini_model.strip() or gemini_provider._model
+    return await providers_status()
 
 
 @app.post("/api/sessions")

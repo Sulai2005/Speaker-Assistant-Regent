@@ -19,7 +19,7 @@ def _slugify(value: str) -> str:
 class GeminiLLMProvider(LLMProvider):
     """Google AI Studio Gemini Flash provider with structured JSON output."""
 
-    FALLBACK_MODEL = "gemini-3-flash-preview"
+    FALLBACK_MODELS = ("gemini-2.5-flash-lite", "gemini-3-flash-preview")
 
     def __init__(
         self,
@@ -56,10 +56,14 @@ class GeminiLLMProvider(LLMProvider):
                 "temperature": 0.2,
             },
         }
+        candidates = [self._model] + [m for m in self.FALLBACK_MODELS if m != self._model]
         async with httpx.AsyncClient(timeout=self._timeout) as client:
-            resp = await self._post_generate(client, self._model, payload)
-            if resp.status_code in (404, 503) and self._model != self.FALLBACK_MODEL:
-                resp = await self._post_generate(client, self.FALLBACK_MODEL, payload)
+            resp: httpx.Response | None = None
+            for model_name in candidates:
+                resp = await self._post_generate(client, model_name, payload)
+                if resp.status_code not in (404, 503):
+                    break
+            assert resp is not None
             if resp.status_code == 429:
                 raise GeminiProviderError("Gemini API rate limit exceeded (429). Please retry shortly.")
             if resp.status_code >= 400:
@@ -80,9 +84,13 @@ class GeminiLLMProvider(LLMProvider):
         prompt = (
             "You are a real-time lecture intelligence system for college students in India.\n"
             "Analyze the latest finalized lecture transcript segment in rolling lecture context.\n"
-            "Identify the current overarching lecture topic and up to 2 genuinely important, "
-            "unfamiliar technical concepts, acronyms, or questions that merit knowledge cards.\n"
-            "Skip small talk and skip any concept_id already in seen_concept_ids.\n"
+            "Note: input comes from live browser speech-to-text and may contain phonetic misrecognitions "
+            "(e.g., 'the alarms' or 'ellam' for 'LLMs / Large Language Models'). Use rolling context to "
+            "infer the intended technical concept when clear.\n"
+            "STRICT DEDUPLICATION: Do NOT create a new concept for variations, sub-aspects, or synonyms "
+            "of already-covered concepts in seen_concept_ids (e.g., if 'large-language-models' is already "
+            "covered, do NOT create 'llm-capabilities', 'large-language-models-llms', or 'llm-complexity'). "
+            "Return an empty concepts list [] if nothing genuinely new and distinct was introduced.\n"
             f"seen_concept_ids: {sorted(seen_concept_ids)}\n"
             f"Rolling lecture context: {recent_context}\n"
             f"Latest segment: {text}\n\n"

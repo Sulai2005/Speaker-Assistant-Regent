@@ -37,6 +37,7 @@ class SessionState:
     connections: list[WebSocket] = field(default_factory=list)
     background_tasks: set[asyncio.Task] = field(default_factory=set)
     active_research_requests: dict[str, str] = field(default_factory=dict)
+    last_llm_analyze_at: float = 0.0
     demo_task: asyncio.Task | None = None
 
     def to_snapshot(self) -> SessionSnapshot:
@@ -174,6 +175,12 @@ class SessionManager:
         )
 
         llm, _ = self._providers_for(state.mode)
+        if state.mode == "live":
+            now = time.monotonic()
+            if now - state.last_llm_analyze_at < 4.0 and len(state.transcript) > 1:
+                return None
+            state.last_llm_analyze_at = now
+
         recent_context = [seg.text for seg in state.transcript[-6:]]
         try:
             analysis = await llm.analyze_lecture_window(

@@ -13,8 +13,12 @@ class Settings(BaseSettings):
     backend_port: int = 8000
     cors_origins: str = "http://localhost:3000"
 
+    llm_provider: str = "auto"  # "auto" | "openrouter" | "gemini"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash-lite"
+    openrouter_api_key: str = ""
+    openrouter_model: str = "baidu/ernie-5.5-flash-preview:free"
+    openrouter_tts_model: str = "heygen/heygen-voice-1-turbo:free"
     tavily_api_key: str = ""
 
     model_config = SettingsConfigDict(

@@ -44,6 +44,28 @@ export function useSessionSocket() {
     }
   }, []);
 
+  const updateProviderSelection = useCallback(
+    async (
+      provider: "auto" | "openrouter" | "gemini",
+      openrouterModel?: string,
+      geminiModel?: string
+    ) => {
+      const res = await fetch(`${API_URL}/api/providers/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider,
+          openrouter_model: openrouterModel,
+          gemini_model: geminiModel,
+        }),
+      });
+      if (res.ok) {
+        setProviderStatus(await res.json());
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     refreshProviderStatus();
   }, [refreshProviderStatus]);
@@ -131,6 +153,7 @@ export function useSessionSocket() {
               setResearchingTopics([]);
               break;
             case "provider.error":
+              setResearchingTopics([]);
               setError(`Live ${msg.provider} error: ${msg.message}`);
               break;
             case "knowledge_card.created":
@@ -263,6 +286,7 @@ export function useSessionSocket() {
     followups,
     providerStatus,
     refreshProviderStatus,
+    updateProviderSelection,
     summary,
     error,
     connectSession,

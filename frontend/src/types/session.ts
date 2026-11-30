@@ -40,9 +40,14 @@ export interface FollowUpEntry {
 
 export interface ProviderStatusMap {
   demo_mode: boolean;
+  active_llm_provider?: "auto" | "openrouter" | "gemini";
+  openrouter_model?: string;
+  gemini_model?: string;
   providers: {
     stt: { name: string; status: string };
     llm: { name: string; status: string };
+    openrouter?: { name: string; status: string };
+    gemini?: { name: string; status: string };
     search: { name: string; status: string; fallback?: string };
   };
 }

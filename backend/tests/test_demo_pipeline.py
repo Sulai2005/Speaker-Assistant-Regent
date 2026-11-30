@@ -27,6 +27,7 @@ def test_health_and_provider_status_without_keys(monkeypatch: pytest.MonkeyPatch
     from app.main import settings
 
     monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "openrouter_api_key", "")
     monkeypatch.setattr(settings, "tavily_api_key", "")
 
     health_res = client.get("/health")
